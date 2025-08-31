@@ -74,6 +74,41 @@ def main():
             with open(file_path, "wb") as f:
                 f.write(compressed)
 
+        elif command == "ls-tree":
+            if len(sys.argv) != 4 or sys.argv[2] != "--name-only":
+                raise RuntimeError("Usage: ls-tree --name-only <sha>")
+
+            sha1 = sys.argv[3]
+            object_path = os.path.join(".git", "objects", sha1[:2], sha1[2:])
+
+            with open(object_path, "rb") as f:
+                compressed_data = f.read()
+
+            data = zlib.decompress(compressed_data)
+
+            # Remove "tree <size>\0" header
+            null_index = data.index(b"\x00")
+            entries = data[null_index+1:]
+
+            i = 0
+            while i < len(entries):
+                # mode SP filename NUL
+                space_index = entries.index(b" ", i)
+                mode = entries[i:space_index].decode()
+
+                null_index = entries.index(b"\x00", space_index)
+                filename = entries[space_index+1:null_index].decode()
+
+                # 20-byte SHA1 binary
+                sha_bytes = entries[null_index+1:null_index+21]
+
+                # Print just filename
+                print(filename)
+
+                # Move pointer
+                i = null_index + 21
+
+
     else:
         raise RuntimeError(f"Unknown command #{command}")
 
