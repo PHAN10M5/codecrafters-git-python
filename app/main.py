@@ -2,7 +2,7 @@ import sys
 import os
 import zlib
 import hashlib
-
+import time
 
 
 def write_object(obj_type, content):
@@ -41,6 +41,20 @@ def write_tree(dir_path="."):
 
     tree_content = b"".join(entries)
     return write_object("tree", tree_content)
+
+def commit_tree(tree_sha, parent_sha=None, message=""):
+    timestamp = int(time.time())
+    author = "Ricky <ricky@gmail.com>"  # you can hardcode
+    lines = []
+    lines.append(f"tree {tree_sha}")
+    if parent_sha:
+        lines.append(f"parent {parent_sha}")
+    lines.append(f"author {author} {timestamp} +0000")
+    lines.append(f"committer {author} {timestamp} +0000")
+    lines.append("")  # blank line before message
+    lines.append(message)
+    content = "\n".join(lines).encode()
+    return write_object("commit", content)
 
 def main():
     # You can use print statements as follows for debugging, they'll be visible when running tests.
@@ -153,6 +167,20 @@ def main():
     elif command == "write-tree":
         tree_sha = write_tree()
         print(tree_sha)
+
+    elif command == "commit-tree":
+        tree_sha = sys.argv[2]
+        parent_sha = None
+        message = ""
+
+        # crude parser for args
+        if "-p" in sys.argv:
+            parent_sha = sys.argv[sys.argv.index("-p") + 1]
+        if "-m" in sys.argv:
+            message = sys.argv[sys.argv.index("-m") + 1]
+
+        commit_sha = commit_tree(tree_sha, parent_sha, message)
+        print(commit_sha)
 
     else:
         raise RuntimeError(f"Unknown command #{command}")
