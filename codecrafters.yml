@@ -9,3 +9,7 @@ debug: false
 #
 # Available versions: python-3.13
 buildpack: python-3.13
+python:
+  version: "3.13"
+  dependencies:
+    - requests
