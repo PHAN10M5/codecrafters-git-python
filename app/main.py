@@ -3,6 +3,45 @@ import os
 import zlib
 import hashlib
 
+
+
+def write_object(obj_type, content):
+    header = f"{obj_type} {len(content)}\0".encode()
+    store = header + content
+    sha1 = hashlib.sha1(store).hexdigest()
+    path = f".git/objects/{sha1[:2]}/{sha1[2:]}"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not os.path.exists(path):
+        with open(path, "wb") as f:
+            f.write(zlib.compress(store))
+    return sha1
+
+def write_blob(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    return write_object("blob", data)
+
+def write_tree(dir_path="."):
+    entries = []
+    for name in sorted(os.listdir(dir_path)):
+        if name == ".git":
+            continue
+        full_path = os.path.join(dir_path, name)
+        if os.path.isfile(full_path):
+            sha1 = write_blob(full_path)
+            mode = "100644"
+        elif os.path.isdir(full_path):
+            sha1 = write_tree(full_path)
+            mode = "40000"
+        else:
+            continue
+
+        entry = f"{mode} {name}".encode() + b"\0" + bytes.fromhex(sha1)
+        entries.append(entry)
+
+    tree_content = b"".join(entries)
+    return write_object("tree", tree_content)
+
 def main():
     # You can use print statements as follows for debugging, they'll be visible when running tests.
     print("Logs from your program will appear here!", file=sys.stderr)
@@ -111,6 +150,9 @@ def main():
             # Move pointer
             i = null_index + 21
 
+    elif command == "write-tree":
+        tree_sha = write_tree()
+        print(tree_sha)
 
     else:
         raise RuntimeError(f"Unknown command #{command}")
