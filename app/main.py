@@ -3,7 +3,75 @@ import os
 import zlib
 import hashlib
 import time
+import requests
 
+def fetch_refs(repo_url):
+    if repo_url.endswith("/"):
+        repo_url = repo_url[:-1]
+    refs_url = f"{repo_url}/info/refs?service=git-upload-pack"
+
+    response = requests.get(refs_url)
+    if response.status_code != 200:
+        raise RuntimeError(f"Failed to fetch refs: {response.status_code}")
+
+    lines = response.content.split(b"\n")
+    refs = {}
+    for raw in lines:
+        if not raw or raw.startswith(b"#") or raw.startswith(b"0000"):
+            continue
+        # strip length prefix if present
+        if len(raw) > 4 and all(chr(c) in "0123456789abcdef" for c in raw[:4].lower()):
+            raw = raw[4:]
+        if b"\x00" in raw:
+            raw = raw.split(b"\x00", 1)[0]
+        parts = raw.strip().split()
+        if len(parts) == 2:
+            sha, ref = parts
+            refs[ref.decode()] = sha.decode()
+
+    return refs
+
+
+def fetch_pack(repo_url, commit_sha, target_dir):
+    """Fetch the packfile and save it directly into .git/objects/pack/"""
+    if repo_url.endswith("/"):
+        repo_url = repo_url[:-1]
+    pack_url = f"{repo_url}/git-upload-pack"
+
+    # request: pkt-line with "want" and "done"
+    want_line = f"want {commit_sha}\n".encode()
+    pkt = f"{len(want_line)+4:04x}".encode() + want_line
+    pkt += b"0000"  # flush
+    pkt += b"0009done\n"  # end of request
+
+    headers = {"Content-Type": "application/x-git-upload-pack-request"}
+    response = requests.post(pack_url, data=pkt, headers=headers)
+    if response.status_code != 200:
+        raise RuntimeError(f"Failed to fetch packfile: {response.status_code}")
+
+    data = response.content
+
+    # locate PACK header
+    idx = data.find(b"PACK")
+    if idx == -1:
+        raise RuntimeError("No PACK data found")
+    pack_data = data[idx:]
+
+    # save into .git/objects/pack/
+    pack_dir = os.path.join(target_dir, ".git", "objects", "pack")
+    os.makedirs(pack_dir, exist_ok=True)
+    with open(os.path.join(pack_dir, "pack.pack"), "wb") as f:
+        f.write(pack_data)
+
+    print("Saved packfile to .git/objects/pack/pack.pack")
+
+
+def clone_init(target_dir):
+    git_dir = os.path.join(target_dir, ".git")
+    os.makedirs(os.path.join(git_dir, "objects"), exist_ok=True)
+    os.makedirs(os.path.join(git_dir, "refs", "heads"), exist_ok=True)
+    with open(os.path.join(git_dir, "HEAD"), "w") as f:
+        f.write("ref: refs/heads/main\n")
 
 def write_object(obj_type, content):
     header = f"{obj_type} {len(content)}\0".encode()
@@ -182,6 +250,35 @@ def main():
 
         commit_sha = commit_tree(tree_sha, parent_sha, message)
         print(commit_sha)
+
+    elif command == "clone":
+        if len(sys.argv) != 4:
+            raise RuntimeError("Usage: clone <repo_url> <target_dir>")
+        repo_url = sys.argv[2]
+        target_dir = sys.argv[3]
+
+        clone_init(target_dir)
+        refs = fetch_refs(repo_url)
+        print("Remote refs:", refs, file=sys.stderr)
+
+        if not refs:
+            raise RuntimeError("No refs found from remote repo")
+
+        # prefer HEAD → fallback to main/master → else first ref
+        head_sha = refs.get("HEAD") \
+                or refs.get("refs/heads/main") \
+                or refs.get("refs/heads/master") \
+                or list(refs.values())[0]
+
+        fetch_pack(repo_url, head_sha, target_dir)
+
+        ref_path = os.path.join(target_dir, ".git", "refs", "heads", "main")
+        with open(ref_path, "w") as f:
+            f.write(head_sha + "\n")
+
+        print(f"Cloned into {target_dir}")
+
+
 
     else:
         raise RuntimeError(f"Unknown command #{command}")
