@@ -53,6 +53,7 @@ def commit_tree(tree_sha, parent_sha=None, message=""):
     lines.append(f"committer {author} {timestamp} +0000")
     lines.append("")  # blank line before message
     lines.append(message)
+    lines.append("")
     content = "\n".join(lines).encode()
     return write_object("commit", content)
 
